@@ -1,0 +1,341 @@
+if (id instanceof String && id.equals("stamina")) {
+    var staminaMenu = new WatchUi.Menu2({ : title => "Stamina"
+});
+
+var mi;
+
+mi = new WatchUi.MenuItem(
+    "Max W Prime (W`)|0~(Joules)",
+    null,
+    "target_max_w_prime",
+    null
+);
+mi.setSubLabel($.getStorageNumberAsString(mi.getId() as String));
+staminaMenu.addItem(mi);
+
+var boolean;
+boolean = $.getStorageValue("auto_record_new_base_ef", false) as Boolean;
+staminaMenu.addItem(
+    new WatchUi.ToggleMenuItem(
+        "Auto-record new Base EF",
+        null,
+        "auto_record_new_base_ef",
+        boolean,
+        null
+    )
+);
+
+mi = new WatchUi.MenuItem(
+    "Stamina bar height|0-25",
+    null,
+    "stamina_bar_height",
+    null
+);
+mi.setSubLabel($.getStorageNumberAsString(mi.getId() as String));
+staminaMenu.addItem(mi);
+
+mi = new WatchUi.MenuItem(
+    "Warm-up start|180-(seconds)",
+    null,
+    "warmup_start_seconds",
+    null
+);
+mi.setSubLabel($.getStorageNumberAsString(mi.getId() as String));
+staminaMenu.addItem(mi);
+
+mi = new WatchUi.MenuItem(
+    "Warm-up end|480-(seconds)",
+    null,
+    "warmup_end_seconds",
+    null
+);
+mi.setSubLabel($.getStorageNumberAsString(mi.getId() as String));
+staminaMenu.addItem(mi);
+
+mi = new WatchUi.MenuItem("Base EF|0.0", null, "stamina_base_ef", null);
+mi.setSubLabel($.getStorageFloatAsString(mi.getId() as String));
+staminaMenu.addItem(mi);
+
+mi = new WatchUi.MenuItem(
+    "Fatigue factor|0.0-1.0",
+    null,
+    "stamina_fatigue_factor",
+    null
+);
+mi.setSubLabel($.getStorageFloatAsString(mi.getId() as String));
+staminaMenu.addItem(mi);
+
+boolean = $.getStorageValue("show_remaining_w_prime", false) as Boolean;
+staminaMenu.addItem(
+    new WatchUi.ToggleMenuItem(
+        "Show remaining W' (Joules)",
+        null,
+        "show_remaining_w_prime",
+        boolean,
+        null
+    )
+);
+
+WatchUi.pushView(
+    staminaMenu,
+    new $.GeneralMenuDelegate(),
+    WatchUi.SLIDE_UP
+);
+return;
+    }
+
+// app
+var maxHr = $.gHeartRate.getUserMaxHeartRate();
+$.gAnaerobicWork.setUserMaxHeartRate(maxHr);
+$.gAnaerobicWork.setUserFtp($.getUserFtp());
+
+
+var targetMaxWPrime =
+    $.getStorageValue("target_max_w_prime", 15000.0f) as Float;
+$.gAnaerobicWork.setMaxWPrime(targetMaxWPrime);
+$.gEfficiencyFactorTracker.loadSettings();
+
+$.gShowRemainingWPrime =
+    $.getStorageValue("show_remaining_w_prime", $.gShowRemainingWPrime) as Boolean;
+
+
+var gAnaerobicWork = new AnaerobicWork();
+var gEfficiencyFactorTracker = new EfficiencyFactorTracker();
+
+
+View
+$.gEfficiencyFactorTracker.setOnApplyFatiguePenalty(
+    self,
+            : onApplyFatiguePenalty
+);
+
+
+
+var mShowFreshnessMessageCounter as Number = 0;
+var mFresshnessMessage as String = "";
+function onApplyFatiguePenalty(fatigueFactor as Float) as Void {
+    $.logInfo(["onApplyFatiguePenalty: fatigueFactor:", fatigueFactor]);
+    $.gAnaerobicWork.applyFatiguePenalty(fatigueFactor);
+    mShowFreshnessMessageCounter = 0;
+    if (fatigueFactor < 0.88f) {
+        mFresshnessMessage = "Tired";
+        mShowFreshnessMessageCounter = 5; // Show for 5 seconds
+    } else if (fatigueFactor < 0.95f) {
+        mFresshnessMessage = "Slightly Tired";
+        mShowFreshnessMessageCounter = 5; // Show for 5 seconds
+    }
+}
+
+COMPUTE
+$.gAnaerobicWork.updateWPrime(info);
+  // Elapsed time is in milliseconds, convert to seconds for warmup processing
+        var elapsedSeconds = (
+            ($.getActivityValue(info, :elapsedTime, 0) as Number) / 1000
+        ).toNumber();
+        $.gEfficiencyFactorTracker.processWarmup(info, elapsedSeconds);
+
+
+     hidden function drawStaminaProgressBar(
+    dc as Graphics.Dc,
+    barX as Number,
+    barY as Number,
+    barWidth as Number,
+    barHeight as Number,
+    staminaBar as StaminaBar
+) as Void {
+    var ratio;
+    var gaugeColor = 0;
+
+    // If in warmup phase (recording base EF)
+    var warmupPhase = !$.gEfficiencyFactorTracker.getHasCalculatedWarmup();
+
+    if (warmupPhase) {
+        // Disable stamina bar and show warmup ratio instead
+        ratio = $.gEfficiencyFactorTracker.getWarmupRatio();
+        gaugeColor = Graphics.COLOR_BLUE;
+    } else if (staminaBar == SBShowStamina) {
+        ratio = $.gAnaerobicWork.getStaminaRatio();
+        gaugeColor = transitionFromTo(
+            255, // Alpha
+            255,
+            23,
+            68, // Red at 0.0 percent
+            0,
+            230,
+            118, // Green at 1.0 percent
+            ratio
+        );
+    } else if (staminaBar == SBShowFatigue) {
+        ratio = $.gAnaerobicWork.getFatigueRatio();
+        gaugeColor = transitionFromTo(
+            255, // Alpha
+            40,
+            160,
+            220, // Cool Slate at 0.0 percent
+            255,
+            50,
+            0, // Fiery Red at 1.0 percent
+            ratio
+        );
+    } else {
+        return;
+    }
+
+    // 2. Draw Trough / Background Track (Dark Gray or Translucent)
+    dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
+    dc.fillRectangle(barX, barY, barWidth, barHeight);
+
+    // 4. Calculate Inner Fill Width
+    var fillWidth = (barWidth * ratio).toNumber();
+
+    // 5. Draw Active Fill Bar
+    if (fillWidth > 0) {
+        dc.setColor(gaugeColor, Graphics.COLOR_TRANSPARENT);
+        dc.fillRectangle(barX, barY, fillWidth, barHeight);
+        if (warmupPhase) {
+            // Draw a subtle diagonal hatch pattern to indicate warmup phase
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            for (var i = 0; i < fillWidth; i += 4) {
+                dc.drawLine(barX + i, barY, barX + i - 2, barY + barHeight);
+            }
+        }
+    }
+
+    // 6. Draw Subtle Separator/Border line across top of the bar
+    dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+    dc.drawLine(barX, barY, barX + barWidth, barY);
+
+    // 7. Optional Text Centering (If bar height is large enough, e.g. >= 14px)
+    if (
+        barHeight >= 14 &&
+        (mShowDetailsOnPause || mShowDetailsOn0Cadence)
+    ) {
+        // Ratio percentage
+        var staminaText = (ratio * 100).toNumber().format("%d") + " %";
+        if ($.gShowRemainingWPrime) {
+            var remainingWPrime = $.gAnaerobicWork.getWPrimeRemaining();
+            staminaText = remainingWPrime.toNumber().format("%d") + " J";
+        }
+        var textWidth = dc.getTextWidthInPixels(
+            staminaText,
+            Graphics.FONT_XTINY
+        );
+        // Check if gaugeColor hitting the start of the text
+        var textStartX = barX + (barWidth - textWidth) / 2;
+        if (textStartX < barX + fillWidth) {
+            // Text is overlapping the filled portion, so we need to ensure contrast
+            if ($.isColorLight(gaugeColor)) {
+                dc.setColor(
+                    Graphics.COLOR_BLACK,
+                    Graphics.COLOR_TRANSPARENT
+                );
+            } else {
+                dc.setColor(
+                    Graphics.COLOR_WHITE,
+                    Graphics.COLOR_TRANSPARENT
+                );
+            }
+        } else {
+            // Text is fully on the empty portion, so use default text color
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        }
+
+        dc.drawText(
+            barX + barWidth / 2,
+            barY + barHeight / 2,
+            Graphics.FONT_XTINY,
+            staminaText,
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
+        );
+    }
+}
+
+    case FTStamina:
+return $.gAnaerobicWork.getStaminaRatio();
+            case FTFatigue:
+return $.gAnaerobicWork.getFatigueRatio();
+
+                case FTStamina:
+return $.gAnaerobicWork.getStaminaRatio() * 100.0f; // Convert to percentage
+            case FTFatigue:
+return $.gAnaerobicWork.getFatigueRatio() * 100.0f; // Convert to percentage
+
+FTStamina = 20,
+    FTFatigue = 21,
+
+    case FTStamina:
+return value.format("%.0f") + " %"; // Stamina is a percentage
+            case FTFatigue:
+return value.format("%.0f") + " %"; // Fatigue is a percentage
+
+                 case FTStamina:
+return "STA";
+            case FTFatigue:
+return "FAT";
+
+                  case FTStamina:
+return "STAMINA";
+            case FTFatigue:
+return "FATIGUE";
+
+                 case FTStamina:
+return "Stamina";
+    case FTFatigue:
+return "Fatigue";
+
+hidden function drawFreshnessMessage(
+        dc as Graphics.Dc,
+        posY as Number,
+        freshnessMessage as String
+    ) as Void {
+        if (freshnessMessage.length() == 0) {
+            return;
+        }
+        var font = Graphics.FONT_XTINY;
+        var textWidth = dc.getTextWidthInPixels(freshnessMessage, font);
+        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+        dc.fillRoundedRectangle(
+            (dc.getWidth() - textWidth) / 2 - 4,
+            posY - 2,
+            textWidth + 8,
+            dc.getFontHeight(font) + 4,
+            4
+        );
+
+        var textX = (dc.getWidth() - textWidth) / 2;
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(
+            textX,
+            posY,
+            font,
+            freshnessMessage,
+            Graphics.TEXT_JUSTIFY_LEFT
+        );
+    }
+    
+## Stamina menu
+Stamina / Fatigue is using the Max W Prime (W`)
+
+W′ (W prime) represents the amount of work you can perform above your Critical Power (CP). Think of it as your anaerobic energy reserve. 
+W′ Balance (W′bal) estimates how much of that reserve remains throughout a workout. Above CP: W′ is depleted. Below CP: W′ begins to recover
+
+See: https://www.triathlete.com/training/what-is-w-prime/?scope=anon
+
+var hasStaminaField = Storage.getValue("stamina_bar_height");
+            if (hasStaminaField == null) {
+                reset = true;
+            }
+
+            Storage.setValue("stamina_bar_height", 10);
+                Storage.setValue("warmup_start_seconds", 180);
+                Storage.setValue("warmup_end_seconds", 480);
+                Storage.setValue("stamina_base_ef", 0.0f);
+                Storage.setValue("stamina_fatigue_factor", 1.0f);
+
+
+                $.gStaminaBarHeight =
+                $.getStorageValue("stamina_bar_height", $.gStaminaBarHeight) as
+                Number;
+
+var gStaminaBarHeight as Number = 0;
+                var gShowRemainingWPrime as Boolean = false;

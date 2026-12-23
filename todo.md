@@ -1,4 +1,12 @@
+track % below ftp and % above
+-> 75% below / 25% above rule
+disable anaerobicwork -> naar watts and beats.
+
+
+
 sync field_utils
+watssandbeat -> gate in minute ipv sec
+
 readme check
 readme: demo -> set smooth window to 20?
 ptie ef init gelijk aan urban gate.

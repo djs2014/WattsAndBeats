@@ -152,7 +152,7 @@ class DataFieldSettingsMenuDelegate extends WatchUi.Menu2InputDelegate {
       alertMenu.addItem(mi);
 
       mi = new WatchUi.MenuItem(
-        "Safe zone time|0~ (sec)",
+        "Safe zone time|0~(sec)", // /0.016666667
         null,
         "Urban_gate_time_sec",
         null

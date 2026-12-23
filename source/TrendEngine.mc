@@ -59,14 +59,16 @@ class TrendEngine {
         // OH. dummy call otherwise removed by the compiler.
         lockNow();
     }
-
-    hidden var methodBlockCompleted as Method?;
+    
+    var blockCompletedargetRef as Lang.WeakReference?;
+    var blockCompletedMethodName as Symbol?;
     function setOnBlockCompleted(
-        objInstance as Object?,
-        callback as Symbol
+       target as Object, method as Symbol
     ) as Void {
-        methodBlockCompleted = new Lang.Method(objInstance, callback) as Method;
+        blockCompletedargetRef = target.weak();
+        blockCompletedMethodName = method;
     }
+
     function isDemo() as Boolean {
         return useDemoData;
     }
@@ -271,9 +273,7 @@ class TrendEngine {
             lockedTQ = actualTQ;
             elapsedSeconds = 0; // Reset the block timer to give them a full lock window after manual lock
 
-            if (methodBlockCompleted != null) {
-                methodBlockCompleted.invoke([lockedEF, lockedVI, lockedTQ]);
-            }
+            handleOnBlockCompleted();    
         }
 
         // 4. THE 3-MINUTE (buffer full) AND 30-MINUTE LOCK TRIGGER
@@ -282,18 +282,13 @@ class TrendEngine {
             lockedEF = actualEF;
             lockedVI = actualVI;
             lockedTQ = actualTQ;
-            if (methodBlockCompleted != null) {
-                methodBlockCompleted.invoke([lockedEF, lockedVI, lockedTQ]);
-            }
+            handleOnBlockCompleted();           
         } else if (elapsedSeconds > 0 && elapsedSeconds % lockStep1800 == 0) {
             System.println("LOCKING TREND SNAPSHOT");
             lockedEF = actualEF;
             lockedVI = actualVI;
             lockedTQ = actualTQ;
-
-            if (methodBlockCompleted != null) {
-                methodBlockCompleted.invoke([lockedEF, lockedVI, lockedTQ]);
-            }
+            handleOnBlockCompleted();           
         }
 
         // Set The Baseline Anchor: Once the rider completes their initial baseline window
@@ -312,9 +307,7 @@ class TrendEngine {
             lockedTQ = actualTQ;
 
             elapsedSeconds = 0; // Reset the block timer to give them a full lock window after manual lock
-            if (methodBlockCompleted != null) {
-                methodBlockCompleted.invoke([lockedEF, lockedVI, lockedTQ]);
-            }
+            handleOnBlockCompleted();           
         }
 
         // 5. EVALUATE TRENDS (Compare Actual vs Locked)
@@ -382,6 +375,21 @@ class TrendEngine {
 
         return [actualEF, actualVI, actualTQ, trendEF, trendVI, trendTQ];
     }
+
+
+    function handleOnBlockCompleted() as Void {    
+        if (blockCompletedMethodName == null) {
+        return;
+        }
+    if (blockCompletedargetRef != null && blockCompletedargetRef.stillAlive()) {
+      var target = blockCompletedargetRef.get();
+
+      if (target != null && blockCompletedMethodName != null) {
+        var callback = target.method(blockCompletedMethodName);        
+        callback.invoke(          [lockedEF, lockedVI, lockedTQ]        );
+      }
+    }
+  }
 
     function calculateRollingVI(avgPower as Float) as Float {
         // Prevent division by zero if the rider is completely stopped/coasting
