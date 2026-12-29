@@ -60,9 +60,6 @@ class DataFieldSettingsDelegate extends WatchUi.BehaviorDelegate {
 
     mi = new WatchUi.MenuItem("Colors", null, "colors", null);
     menu.addItem(mi);
-    
-    mi = new WatchUi.MenuItem("Stamina", null, "stamina", null);
-    menu.addItem(mi);
 
 
     var boolean = false;

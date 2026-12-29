@@ -376,7 +376,7 @@ const PERC_COLORS_GREEN_RED =
     [20, 46, 204, 113],
     [40, 241, 196, 15],
     [60, 243, 156, 18],
-    [80, 230, 116, 341],
+    [80, 230, 116, 34],
     [90, 211, 84, 0],
     [100, 255, 0, 0],
     [999, 0, 0, 0],
@@ -536,7 +536,7 @@ function transitionFromTo(
   blueTo as Numeric,
   percent as Number
 ) as ColorType {
-  var factor = percent / 100;
+  var factor = percent / 100.0;
   var red = Math.round(redFrom + (redTo - redFrom) * factor);
   var green = Math.round(greenFrom + (greenTo - greenFrom) * factor);
   var blue = Math.round(blueFrom + (blueTo - blueFrom) * factor);
@@ -649,19 +649,19 @@ function secondsToHourMinutesSeconds(totalSeconds as Numeric?) as String {
   // Force conversion to a standard integer Number to prevent UnexpectedTypeException
   var totalSecondsInt = totalSeconds.toNumber();
 
-  var timeString = "{h}:{m}:{s}";
   // Pure integer division for hours
   var hours = (totalSecondsInt / 3600).toNumber();
-  timeString = $.stringReplace(timeString, "{h}", hours.format("%01d"));
-
   // Get total remaining minutes, then modulo 60 using integers
   var minutes = ((totalSecondsInt / 60).toNumber()) % 60;
-  timeString = $.stringReplace(timeString, "{m}", minutes.format("%02d"));
-
   var seconds = totalSecondsInt % 60;
-  timeString = $.stringReplace(timeString, "{s}", seconds.format("%02d"));
 
-  return timeString;
+  return (
+    hours.format("%01d") +
+    ":" +
+    minutes.format("%02d") +
+    ":" +
+    seconds.format("%02d")
+  );
 }
 function getShortTimeString(moment as Time.Moment?) as String {
   if (moment != null && moment instanceof Time.Moment) {
@@ -773,7 +773,7 @@ function convertToNumber(value as String, defaultValue as Number) as Number {
 
 function hasLowMemory() as Boolean {
   var settings = System.getDeviceSettings();
-  var partNumber = settings.partNumber();
+  var partNumber = settings.partNumber;
   System.println(["Partnumber", partNumber]);
 
   //006-B3122-00 Edge830
@@ -837,8 +837,11 @@ function getStorageValue(
 ) as Application.PropertyValueType {
   try {
     // Check if key contains index (for array)
-    var idx = stringRight(key, "|", "").toNumber();
-    if (idx == null || idx == "") {
+    var idx =
+      key instanceof String
+        ? stringRight(key as String, "|", "").toNumber()
+        : null;
+    if (idx == null) {
       System.println(["getStorageValue key", key]);
       var val = Toybox.Application.Storage.getValue(key);
       if (val != null) {
@@ -848,10 +851,10 @@ function getStorageValue(
     }
 
     // Get the value from the stored array
-    var storageKey = stringLeft(key, "|", key);
+    var storageKey = stringLeft(key as String, "|", key as String);
     System.println(["getStorageValue storageKey", storageKey]);
     var array = Toybox.Application.Storage.getValue(storageKey);
-    if (array != null) {
+    if (array instanceof Array) {
       if (idx > -1 && idx < array.size()) {
         return array[idx];
       }

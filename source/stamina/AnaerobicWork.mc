@@ -1,5 +1,6 @@
 import Toybox.Application;
 import Toybox.Lang;
+import Toybox.Math;
 import Toybox.WatchUi;
 import Toybox.Activity;
 
@@ -43,6 +44,7 @@ class AnaerobicWork {
     // Constants for Skiba W' Recovery Model
     private var TAU = 300.0f; // Recovery time in seconds (300s = 5 mins for moderate recovery)
     private var EXP_RECOVERY_BASE = 0.0033277f;
+    private var mHasLagPenalty as Boolean = false;
     private function calculateExpRecoveryBase(lagPenalty as Float) as Void {
         if (TAU <= 0) {
             TAU = 300.0f; // Default to 5 minutes if invalid
@@ -50,7 +52,7 @@ class AnaerobicWork {
         if (mFatigueFactor <= 0.0f) {
             mFatigueFactor = 1.0f; // Default to no fatigue if invalid
         }
-        var calibratedTAU = (300.0f / mFatigueFactor).toFloat(); // Adjust recovery time based on fatigue factor
+        var calibratedTAU = (TAU / mFatigueFactor).toFloat(); // Adjust recovery time based on fatigue factor
         if (lagPenalty > 0.0f) {
             calibratedTAU = calibratedTAU * lagPenalty; // Apply cardiovascular lag penalty if provided
         }
@@ -83,6 +85,7 @@ class AnaerobicWork {
 
             // Check if the heart rate is lagging near the user's maximum limits
             // e.g., if HR is still higher than 85% of Max HR despite riding easy
+            var lagApplied = false;
             if (currentHR > 0 && USER_MAX_HR > 0) {
                 var hrIntensity = currentHR / USER_MAX_HR.toFloat();
 
@@ -91,7 +94,13 @@ class AnaerobicWork {
                     // At 90% Max HR, Tau becomes 300 * 1.30 = 390 seconds.
                     var lagPenalty = 1.0f + (hrIntensity - 0.85f) * 2.0f;
                     calculateExpRecoveryBase(lagPenalty);
+                    mHasLagPenalty = true;
+                    lagApplied = true;
                 }
+            }
+            if (!lagApplied && mHasLagPenalty) {
+                calculateExpRecoveryBase(0.0f);
+                mHasLagPenalty = false;
             }
 
             // Skiba exponential recovery increment per second:
@@ -125,11 +134,13 @@ class AnaerobicWork {
     // Hour 1 ($0\text{--}700\text{ kJ}$): The rider stays entirely below FTP. The bar stays solidly locked at $100\%$ Green. They feel fresh.
     // Hour 3 ($\sim 2000\text{ kJ}$): Even though they never went over FTP, the aerobic decay drops their capacity factor down to $\sim88\%$. The progress bar now shows $88\%$ Yellow, perfectly visualizing that "heavy leg" endurance fatigue.
     // Hour 5 ($\sim 3500\text{ kJ}$): The capacity ceiling has dropped to $\sim70\%$. If they try to launch a hard acceleration now, their $W'$ battery starts draining from a max capacity of $70\%$ instead of $100\%$, and they will hit the red zone much faster.
+    private var mTotalJoules as Float = 0.0f;
     function updateLongRideStamina(info as Activity.Info) as Void {
-        // mTotalJoules accumulates info.currentPower every second
-        var totalJoules = $.gPowerPerSec.getTotalJoules();
+        if (info.currentPower != null && info.currentPower > 0) {
+            mTotalJoules += info.currentPower.toFloat();
+        }
         // 1. Calculate total work done in Kilojoules (Joules / 1000)
-        var totalKJ = totalJoules / 1000.0f;
+        var totalKJ = mTotalJoules / 1000.0f;
 
         // 2. Calculate Aerobic Decay Factor
         var aerobicDecay = 1.0f;
@@ -167,6 +178,7 @@ class AnaerobicWork {
     function resetWPrime() as Void {
         wPrimeRemaining = MAX_W_PRIME;
         staminaRatio = 1.0f;
+        mTotalJoules = 0.0f;
         mSecondsAboveFTP = 0;
         mHasAppliedFatiguePenalty = false;
     }

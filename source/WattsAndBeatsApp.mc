@@ -1,7 +1,6 @@
 import Toybox.Application;
 import Toybox.Lang;
 import Toybox.WatchUi;
-import Toybox.UserProfile;
 
 class WattsAndBeatsApp extends Application.AppBase {
     function initialize() {
@@ -91,11 +90,11 @@ class WattsAndBeatsApp extends Application.AppBase {
             $.getStorageValue("Urban_gate_time_sec", 900) as Number;
 
         $.gBeepOnEFWarning =
-            $.getStorageValue("beep_onEFwarning", false) as Boolean;
+            $.getStorageValue("beep_onEFwarning", true) as Boolean;
         $.gBeepOnVIWarning =
-            $.getStorageValue("beep_onVIwarning", false) as Boolean;
+            $.getStorageValue("beep_onVIwarning", true) as Boolean;
         $.gBeepOnTQWarning =
-            $.getStorageValue("beep_onTQwarning", false) as Boolean;
+            $.getStorageValue("beep_onTQwarning", true) as Boolean;
         $.gEFWarningThresholdSec =
             $.getStorageValue("EF_warning_threshold_sec", 300) as Number;
         $.gVIWarningThresholdSec =
@@ -119,11 +118,13 @@ class WattsAndBeatsApp extends Application.AppBase {
         $.gLockIntervalSec =
             $.getStorageValue("lock_interval_sec", $.gLockIntervalSec) as
             Number;
-        trendEngine.setLockWindowSec($.gLockIntervalSec);
-        var actualIntervalSec = trendEngine.getLockWindowSec();
-        if (actualIntervalSec != $.gLockIntervalSec) {
-            $.gLockIntervalSec = actualIntervalSec;
-            $.StorageSetValue("lock_interval_sec", actualIntervalSec);
+        if (!trendEngine.isDemo()) {
+            trendEngine.setLockWindowSec($.gLockIntervalSec);
+            var actualIntervalSec = trendEngine.getLockWindowSec();
+            if (actualIntervalSec != $.gLockIntervalSec) {
+                $.gLockIntervalSec = actualIntervalSec;
+                $.StorageSetValue("lock_interval_sec", actualIntervalSec);
+            }
         }
 
         var smoothingWindowSec =
@@ -135,17 +136,10 @@ class WattsAndBeatsApp extends Application.AppBase {
         }      
 
         var demo = $.getStorageValue("demoMode", false) as Boolean;
-        if (demo != trendEngine.isDemo()) {
-            trendEngine.setDemo(demo);
-            if (!demo) {
-                // Restore defaults when exiting demo mode
-                trendEngine.setLockWindowSec($.gLockIntervalSec);
-            }
+        if (demo && !trendEngine.isDemo()) {
+            trendEngine.setDemo(true);
             trendEngine.reset();
-        }
-
-        if (demo) {
-            // Demo will run once
+            // Demo will run once; don't abort a running demo when reopening settings
             $.StorageSetValue("demoMode", false);
         }
     }

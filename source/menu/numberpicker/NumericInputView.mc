@@ -4,7 +4,9 @@
 // v2025-11-19 option to use menu buttons
 // v2025-11-23 fix [Lang.Number, Lang.Number] + remove debug (breaking change NumericInputDelegate initialize)
 // 2026-06-02 callback weak reference
-
+// 2026-12-12 fix selectedIndex edge case
+// 2026-12-22 fix edge case with negative zero
+// 2026-12-28 other fixes
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.WatchUi;
@@ -129,17 +131,17 @@ class NumericInputView extends WatchUi.View {
 
   function validateCurrentValue(value as Numeric) as Numeric {
     if (_options.hasMinValue) {
-      if (_currentValue < _options.minValue) {
-        _currentValue = _options.minValue;
+      if (value < _options.minValue) {
+        value = _options.minValue;
       }
     }
     if (_options.hasMaxValue) {
-      if (_currentValue > _options.maxValue) {
-        _currentValue = _options.maxValue;
+      if (value > _options.maxValue) {
+        value = _options.maxValue;
       }
     }
 
-    return _currentValue;
+    return value;
   }
 
   var _cbAcceptTargetRef as Lang.WeakReference?;
@@ -218,14 +220,15 @@ class NumericInputView extends WatchUi.View {
     if (dc.getHeight() < 400) {
       _nrOfItemsInRow = 5;
     }
-    // Size of key squares (include the spaces between key squares)
+    // Size of key squares (accounting for inter-key gaps)
+    var gap = 2 * _space;
     _keyWidth =
       (
-        (dc.getWidth() - 2 * (_nrOfItemsInRow - 1) * _space) / _nrOfItemsInRow
-      ) as Number;
-
-    _margin = ((dc.getWidth() - _keyWidth * _nrOfItemsInRow) / 2) as Number;
-    _keyWidth = _keyWidth - _space;
+        (dc.getWidth() - (_nrOfItemsInRow - 1) * gap) / _nrOfItemsInRow
+      ).toNumber() - _space;
+    var totalRowWidth =
+      _nrOfItemsInRow * _keyWidth + (_nrOfItemsInRow - 1) * gap;
+    _margin = ((dc.getWidth() - totalRowWidth) / 2).toNumber();
   }
 
   //! Restore the state of the app and prepare the view to be shown
@@ -292,9 +295,6 @@ class NumericInputView extends WatchUi.View {
 
   hidden function drawTopInfo(dc as Dc, yStart as Number) as Void {
     var y = yStart;
-    var x = 1;
-    var width = dc.getWidth();
-    var height = 2.5 * _lineHeight;
 
     dc.setColor(_headerColor, Graphics.COLOR_TRANSPARENT);
     dc.drawText(
@@ -355,11 +355,15 @@ class NumericInputView extends WatchUi.View {
     }
     // always draw cursor line (can be also at start / end of text)
     if (insert) {
-      // insert, show | after cursor pos
+      // insert, show | before cursor pos
       dc.drawLine(x, y, x, y + _fontHeightMedium);
     } else {
-      // overwrite, show a bar under key
-      dc.fillRectangle(x, y + _fontHeightMedium, widthCursor, 3);
+      // overwrite, show a bar under key (keep visible at end-of-text)
+      var barWidth =
+        widthCursor > 0
+          ? widthCursor
+          : dc.getTextWidthInPixels("0", Graphics.FONT_MEDIUM);
+      dc.fillRectangle(x, y + _fontHeightMedium, barWidth, 3);
     }
     x = x + widthCursor;
 
@@ -409,6 +413,9 @@ class NumericInputView extends WatchUi.View {
 
   function onKeyPressed(coord as [Lang.Number, Lang.Number]) as Boolean {
     var keyValue = getKeyPressed(coord);
+    if (keyValue.length() == 0) {
+      return false;
+    }
     onKey(keyValue);
     return true;
   }
@@ -423,11 +430,14 @@ class NumericInputView extends WatchUi.View {
     var key = keyEvent.getKey();
     if (key == KEY_DOWN || key == KEY_LEFT) {
       previousSelected();
+      return true;
     } else if (key == KEY_UP || key == KEY_RIGHT) {
       nextSelected();
+      return true;
     } else if (key == KEY_ENTER) {
       var keyValue = getSelectedKeyValue();
       onKey(keyValue);
+      return true;
     }
     return false;
   }
@@ -460,7 +470,7 @@ class NumericInputView extends WatchUi.View {
     //   _controls.size(),
     // ]);
     if (_options.selectedIndex < 0) {
-      _options.selectedIndex = max;
+      _options.selectedIndex = max - 1;
     }
     refreshUi();
   }
@@ -483,6 +493,9 @@ class NumericInputView extends WatchUi.View {
   }
 
   hidden function onKey(key as String) as Void {
+    if (key.length() == 0) {
+      return;
+    }
     var keyPressed = key;
 
     // Controls
@@ -491,8 +504,7 @@ class NumericInputView extends WatchUi.View {
         _cursorPos = _cursorPos - 1;
       }
     } else if (keyPressed.equals(">")) {
-      var maxCursorPos = _currentValue.format(_valueFormat).length();
-      if (_cursorPos < maxCursorPos) {
+      if (_cursorPos < _editData.size()) {
         _cursorPos = _cursorPos + 1;
       }
     } else if (keyPressed.equals("INS")) {
@@ -518,9 +530,10 @@ class NumericInputView extends WatchUi.View {
       WatchUi.popView(WatchUi.SLIDE_RIGHT);
       return;
     } else if (keyPressed.equals("CLR")) {
-      _currentValue = 0.0f;
+      _currentValue = _options.isFloat ? 0.0f : 0;
       _editData = _editData.slice(0, 0);
       _cursorPos = 0;
+      _negative = false;
     } else if (keyPressed.equals("DEL")) {
       removeKey(true);
     } else if (keyPressed.equals("BCK")) {
@@ -569,7 +582,9 @@ class NumericInputView extends WatchUi.View {
       } else {
         _editData = last;
       }
-      _cursorPos = _cursorPos - 1;
+      if (_cursorPos > 0) {
+        _cursorPos = _cursorPos - 1;
+      }
     }
   }
 
@@ -647,13 +662,14 @@ class NumericInputView extends WatchUi.View {
       }
       // QND
       dc.setColor(_textColor, Graphics.COLOR_TRANSPARENT);
-      dc.drawRectangle(x, y, width, width);
+      
       if (keys[idxKey].equals("-")) {
         if (_negative) {
           dc.fillRectangle(x, y, width, width);
           dc.setColor(_backColor, Graphics.COLOR_TRANSPARENT);
         }
       }
+      
       if (keys[idxKey].equals(selected)) {
         dc.setPenWidth(3);
         dc.drawRectangle(x - 1, y - 1, width + 2, width + 2);
@@ -731,7 +747,6 @@ function getNumericInputView(
     }
   }
   var view = new $.NumericInputView(prompt, value);
-  view.processOptions(options);
   return view;
 }
 

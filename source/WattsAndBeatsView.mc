@@ -1,4 +1,5 @@
 import Toybox.Activity;
+import Toybox.Attention;
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.WatchUi;
@@ -9,12 +10,14 @@ class WattsAndBeatsView extends WatchUi.DataField {
     hidden var mPaused as Boolean = true;
     hidden var mDemoPaused as Boolean = false;
 
-    hidden var mEf as EdgeField;
+    hidden var mEf as EdgeField = EfLarge;
     hidden var mDarkBackground as Boolean = false;
 
-    hidden var mTrendEngine as TrendEngine = new TrendEngine();
+    hidden var mTrendEngine as TrendEngine;
     hidden var mTestGenerator as TrendEngineGenerator =
         new TrendEngineGenerator();
+
+    hidden var mAlertBacklightActive as Boolean = false;
 
     hidden var mCycloData as CycloData = new CycloData();
     hidden var mActivityStarted as Boolean = false;
@@ -76,6 +79,23 @@ class WattsAndBeatsView extends WatchUi.DataField {
         mEf = $.getEdgeField(dc);
     }
 
+    hidden function resetViewState() as Void {
+        mTrendEnginStarted = false;
+        mCycloData = new CycloData();
+        mBlockCompletedCounter = 0;
+        mFirstBlockEF = -1.0f;
+        mLatestBlockEF = 0.0f;
+        mEfWarningSeconds = 0;
+        mViWarningSeconds = 0;
+        mTqWarningSeconds = 0;
+        mPreviousValidGlobalNP = 0;
+        mAlertBacklightActive = false;
+        mWarningMessage = "";
+        mWarningColor = mColorNeutral;
+        mWarningTextColor = Graphics.COLOR_BLACK;
+        mWarningTrendFocus = TFNone;
+    }
+
     function compute(info as Activity.Info) as Void {
         mPaused = false;
         if (info has :timerState) {
@@ -93,8 +113,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
                             "Activity started - resetting trend engine"
                         );
                         mTrendEngine.reset();
-                        mTrendEnginStarted = false;
-                        mCycloData = new CycloData();
+                        resetViewState();
                     }
                 }
             } else if (
@@ -128,11 +147,13 @@ class WattsAndBeatsView extends WatchUi.DataField {
         if (mTrendEngine.isDemo()) {
             if (!mPaused) {
                 processTrendEngine(info);
+                // Override averages only while demo is actively advancing
+                if (mTrendEngine.isDemo() && mDemoCounter > 0) {
+                    var averages = mTestGenerator.getAverages(mDemoCounter - 1);
+                    mAverageCadence = averages[0].toNumber();
+                    mAveragePower = averages[1].toNumber();
+                }
             }
-            // Override the averages with the generated demo data averages to show realistic values during the demo
-            var averages = mTestGenerator.getAverages(mDemoCounter - 1);
-            mAverageCadence = averages[0].toNumber();
-            mAveragePower = averages[1].toNumber();
         } else if (!mPaused) {
             processTrendEngine(info);
         }
@@ -221,7 +242,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
                 mTrendEngine.setDemo(false);
                 mTrendEngine.setLockWindowSec($.gLockIntervalSec);
                 mTrendEngine.reset();
-                mTrendEnginStarted = false;
+                resetViewState();
             }
         }
         var data = mTrendEngine.compute(cadence, power, heartRate);
@@ -290,7 +311,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
         } else {
             drawTrendsInRows(dc);
         }
-        if (!mPaused) {
+        if (!mPaused && mWarningMessage.length() == 0) {
             drawSafeZoneProgressBar(dc);
         }
     }
@@ -353,9 +374,9 @@ class WattsAndBeatsView extends WatchUi.DataField {
         dc.setColor(color[:faded], Graphics.COLOR_TRANSPARENT);
         dc.setPenWidth(1);
         dc.drawLine(
-            width * 0.04,
+            (width * 0.04).toNumber(),
             subHeaderY + 12,
-            width * 0.96,
+            (width * 0.96).toNumber(),
             subHeaderY + 12
         );
 
@@ -368,7 +389,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
         if (safeAvgPower > 0) {
             var globalNP = mTrendEngine.getNormalizedPower();
             System.println("Global NP: " + globalNP.format("%.2f") + " W");
-            currentSessionVI = (globalNP / safeAvgPower).toFloat();
+            currentSessionVI = globalNP.toFloat() / safeAvgPower;
         }
 
         var actualEF = mCycloData.ActualEF;
@@ -564,9 +585,10 @@ class WattsAndBeatsView extends WatchUi.DataField {
         var decimalX = (width * 0.52).toNumber(); // The anchor line for the decimal dot
         var trendX = (width * 0.8).toNumber(); // Right side for trend vector shapes
 
-        // Set row heights based on screen size (saving bottom 20% for the warning bar)
-        var rowHeight = ((height * 0.75) / 4).toNumber(); // 4 rows: header + 3 metrics
+        // Set row heights based on available height above the bottom warning bar
+        var barY = getBottomWarningBarYAndHeight(height)[0];
         var startY = (height * 0.08).toNumber();
+        var rowHeight = ((barY - startY) / 3.5).toNumber(); // Header + 3 metrics, keeping Row 3 pill above barY
         var shapeSize = (rowHeight * 0.5).toNumber();
         var headerOffset = (rowHeight * 0.4).toNumber(); // Header text is a bit higher than metric rows
 
@@ -740,7 +762,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
 
         // --- ROW 3: TQ ---
         var yTQ = startY + rowHeight * 3;
-        var tqString = actualTQ.format("%.2f");
+        var tqString = actualTQ.format("%.1f");
         var tqParts = $.splitStringAtDot(tqString);
 
         if (trendTQ == -1) {
@@ -813,9 +835,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
         var baselinesY = (height * 0.7).toNumber();
 
         // Highlight box when any of the metrics is in warning state
-        var barYAndHeight = getBottomWarningBarYAndHeight(height);
-        var barY = barYAndHeight[0];
-        var barHeight = barYAndHeight[1];
+        var barHeight = getBottomWarningBarYAndHeight(height)[1];
 
         var warningPillY = (height * 0.05).toNumber();
         var warningPillWidth = (width * 0.3).toNumber();
@@ -965,19 +985,24 @@ class WattsAndBeatsView extends WatchUi.DataField {
         dc.setColor(color[:faded], Graphics.COLOR_TRANSPARENT);
         dc.setPenWidth(1);
         // Horizontal rule under headers
-        dc.drawLine(width * 0.05, actualsY - 5, width * 0.95, actualsY - 5);
+        dc.drawLine(
+            (width * 0.05).toNumber(),
+            actualsY - 5,
+            (width * 0.95).toNumber(),
+            actualsY - 5
+        );
         // Vertical column separation grids
         dc.drawLine(
             (width * 0.34).toNumber(),
             headerY,
             (width * 0.34).toNumber(),
-            height * 0.85
+            (height * 0.85).toNumber()
         );
         dc.drawLine(
             (width * 0.66).toNumber(),
             headerY,
             (width * 0.66).toNumber(),
-            height * 0.85
+            (height * 0.85).toNumber()
         );
 
         // --- STEP 3: DRAW LIVE MOVING ACTUALS (Large, crisp text) ---
@@ -1011,6 +1036,10 @@ class WattsAndBeatsView extends WatchUi.DataField {
 
         // --- STEP 4: DRAW LOCKED BASELINES & TREND ALERTS ---
         var lockedFont = Graphics.FONT_TINY;
+        var lockedFontHeight = dc.getFontHeight(lockedFont);
+        var arrowSize = (lockedFontHeight * 0.55).toNumber();
+        var arrowGap = (arrowSize * 0.8).toNumber();
+        var arrowY = baselinesY + (lockedFontHeight / 2).toNumber();
 
         // Column 1: EF Baseline + Trend Arrow
         setTrendDisplayColor(
@@ -1020,15 +1049,22 @@ class WattsAndBeatsView extends WatchUi.DataField {
             criticalTextColor,
             color[:neutral]
         );
-        var drawUpTriangleForBad = false; // EF dropping is bad, so trend arrow points down for bad trend
+        var efBaseStr = lockedEF.format("%.2f");
+        var efBaseWidth = dc.getTextWidthInPixels(efBaseStr, lockedFont);
         dc.drawText(
-            col1X,
+            col1X - ((arrowSize + arrowGap) / 2).toNumber(),
             baselinesY,
             lockedFont,
-            lockedEF.format("%.2f") +
-                " " +
-                getTrendArrow(trendEF, drawUpTriangleForBad),
+            efBaseStr,
             Graphics.TEXT_JUSTIFY_CENTER
+        );
+        drawTrendArrow(
+            dc,
+            col1X + (efBaseWidth / 2).toNumber() + arrowGap,
+            arrowY,
+            trendEF,
+            arrowSize,
+            false
         );
 
         // Column 2: VI Baseline + Trend Arrow
@@ -1039,15 +1075,22 @@ class WattsAndBeatsView extends WatchUi.DataField {
             warningTextColor,
             color[:neutral]
         );
-        drawUpTriangleForBad = true;
+        var viBaseStr = lockedVI.format("%.2f");
+        var viBaseWidth = dc.getTextWidthInPixels(viBaseStr, lockedFont);
         dc.drawText(
-            col2X,
+            col2X - ((arrowSize + arrowGap) / 2).toNumber(),
             baselinesY,
             lockedFont,
-            lockedVI.format("%.2f") +
-                " " +
-                getTrendArrow(trendVI, drawUpTriangleForBad),
+            viBaseStr,
             Graphics.TEXT_JUSTIFY_CENTER
+        );
+        drawTrendArrow(
+            dc,
+            col2X + (viBaseWidth / 2).toNumber() + arrowGap,
+            arrowY,
+            trendVI,
+            arrowSize,
+            true
         );
 
         // Column 3: Torque Baseline + Trend Arrow
@@ -1058,15 +1101,22 @@ class WattsAndBeatsView extends WatchUi.DataField {
             highTextColor,
             color[:neutral]
         );
-        drawUpTriangleForBad = true;
+        var tqBaseStr = lockedTorque.format("%.1f");
+        var tqBaseWidth = dc.getTextWidthInPixels(tqBaseStr, lockedFont);
         dc.drawText(
-            col3X,
+            col3X - ((arrowSize + arrowGap) / 2).toNumber(),
             baselinesY,
             lockedFont,
-            lockedTorque.format("%.1f") +
-                " " +
-                getTrendArrow(trendTQ, drawUpTriangleForBad),
+            tqBaseStr,
             Graphics.TEXT_JUSTIFY_CENTER
+        );
+        drawTrendArrow(
+            dc,
+            col3X + (tqBaseWidth / 2).toNumber() + arrowGap,
+            arrowY,
+            trendTQ,
+            arrowSize,
+            true
         );
     }
 
@@ -1216,7 +1266,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
         }
 
         var currentSessionVI =
-            mAveragePower > 0 ? globalNP / mAveragePower : 1.0;
+            mAveragePower > 0 ? globalNP.toFloat() / mAveragePower : 1.0;
         dc.drawText(
             xPos,
             yPos,
@@ -1289,6 +1339,12 @@ class WattsAndBeatsView extends WatchUi.DataField {
         dc.drawText(xPos, yPos, font, "--- SYSTEM & TIMERS ---", justify);
         yPos += fontHeight;
 
+        var blockTimeStr =
+            mCycloData.BlockCompleted > 0
+                ? $.getLongTimeString(
+                      new Time.Moment(mCycloData.BlockCompleted)
+                  )
+                : "--";
         dc.drawText(
             xPos,
             yPos,
@@ -1296,9 +1352,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
             "Blk " +
                 mBlockCompletedCounter.format("%02d") +
                 " at: " +
-                $.getLongTimeString(
-                    new Time.Moment(mCycloData.BlockCompleted)
-                ) +
+                blockTimeStr +
                 " | Next In: " +
                 $.secondsToHourMinutesSeconds(
                     mTrendEngine.getSecondsToNextLock()
@@ -1378,7 +1432,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
         );
     }
 
-    function getThemeColor(darkBackground) as Dictionary<String, ColorType> {
+    function getThemeColor(darkBackground) as Dictionary<Symbol, ColorType> {
         return {
             :text => darkBackground
                 ? Graphics.COLOR_WHITE
@@ -1401,7 +1455,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
             :good => darkBackground
                 ? Graphics.COLOR_GREEN
                 : Graphics.COLOR_DK_GREEN,
-            :critial => mColorCritical,
+            :critical => mColorCritical,
             :high => mColorHigh,
             :warning => mColorWarning,
             :bad => darkBackground
@@ -1566,12 +1620,10 @@ class WattsAndBeatsView extends WatchUi.DataField {
         // Point 3: The bottom tip of the heart
         var points =
             [
-                [leftCircleX - (radius * 1.1).toNumber(), circleY] as
-                    Array<Number>,
-                [rightCircleX + (radius * 1.1).toNumber(), circleY] as
-                    Array<Number>,
-                [cx, cy + (radius * 1.5).toNumber()] as Array<Number>,
-            ] as Array<Array<Number> >;
+                [leftCircleX - (radius * 1.1).toNumber(), circleY],
+                [rightCircleX + (radius * 1.1).toNumber(), circleY],
+                [cx, cy + (radius * 1.5).toNumber()],
+            ] as Array<[Numeric, Numeric]>;
 
         dc.fillPolygon(points);
     }
@@ -1641,15 +1693,16 @@ class WattsAndBeatsView extends WatchUi.DataField {
         );
 
         // 4. DRAW LAYER 2: The Inner Floating Solid Fill
-        // Use a slightly different shade or color palette state to create depth!
-        dc.setColor(color, Graphics.COLOR_TRANSPARENT);
-        dc.fillRoundedRectangle(
-            innerX,
-            innerY,
-            innerWidth,
-            innerHeight,
-            innerRadius
-        );
+        if (innerWidth > 0 && innerHeight > 0) {
+            dc.setColor(color, Graphics.COLOR_TRANSPARENT);
+            dc.fillRoundedRectangle(
+                innerX,
+                innerY,
+                innerWidth,
+                innerHeight,
+                innerRadius
+            );
+        }
     }
 
     // Returns an interpretation object for EF (Aerobic Efficiency)
@@ -1833,16 +1886,41 @@ class WattsAndBeatsView extends WatchUi.DataField {
             elapsedDistanceMeter < $.gUrbanGateDistanceMeter
         );
     }
+    hidden function evaluateMetricAlert(
+        isActive as Boolean,
+        enabled as Boolean,
+        counter as Number,
+        thresholdSec as Number
+    ) as Number {
+        if (!isActive || !enabled) {
+            return 0;
+        }
+        counter++;
+        if (counter == 1) {
+            Attention.playTone(Attention.TONE_LOUD_BEEP);
+        } else if (
+            thresholdSec > 0 &&
+            counter >= thresholdSec &&
+            counter % 60 == 0
+        ) {
+            Attention.playTone(Attention.TONE_CANARY);
+        }
+        return counter;
+    }
+
     function evaluateAlertEscalations(info as Activity.Info) as Void {
         var trendEF = mCycloData.TrendEF;
         var trendVI = mCycloData.TrendVI;
         var trendTQ = mCycloData.TrendTQ;
+        var hasAlert = trendEF == -1 || trendVI == -1 || trendTQ == -1;
 
-        if (
-            $.gBacklightOnAlert &&
-            (trendEF == -1 || trendVI == -1 || trendTQ == -1)
-        ) {
-            backlightOnAlert();
+        if (hasAlert && !mAlertBacklightActive) {
+            mAlertBacklightActive = true;
+            if ($.gBacklightOnAlert) {
+                backlightOnAlert();
+            }
+        } else if (!hasAlert) {
+            mAlertBacklightActive = false;
         }
 
         if (!(Attention has :playTone && System.getDeviceSettings().tonesOn)) {
@@ -1850,77 +1928,31 @@ class WattsAndBeatsView extends WatchUi.DataField {
         }
 
         // 2. THE URBAN GATE: Check if we are still in the start-of-ride window
-        var elapsedSec =
-            ($.getActivityValue(info, :timerTime, 0) as Number) / 1000; // Convert to seconds
-        var elapsedDistanceMeter =
-            $.getActivityValue(info, :elapsedDistance, 0.0f) as Float;
-
-        if (
-            elapsedSec < $.gUrbanGateTimeSec &&
-            elapsedDistanceMeter < $.gUrbanGateDistanceMeter
-        ) {
-            System.println(
-                "Within Urban Gate window: " +
-                    elapsedSec.format("%.1f") +
-                    "s, " +
-                    elapsedDistanceMeter.format("%.1f") +
-                    "m. No alerts will sound."
-            );
-            // Reset our warning accumulators so they don't build up background time
+        if (stillInSafeZone(info)) {
             mEfWarningSeconds = 0;
             mViWarningSeconds = 0;
             mTqWarningSeconds = 0;
-            return; // Exit the function early without making a sound
+            return;
         }
 
-        // 1. EVALUATE EFFICIENCY FACTOR (EF)
-        if (trendEF == -1 && $.gBeepOnEFWarning) {
-            // Replace with your actual boolean check
-            mEfWarningSeconds++;
-            if (mEfWarningSeconds == 1) {
-                Attention.playTone(Attention.TONE_LOUD_BEEP); // Soft initial warning
-            } else if (
-                $.gEFWarningThresholdSec > 0 &&
-                mEfWarningSeconds >= $.gEFWarningThresholdSec &&
-                mEfWarningSeconds % 60 == 0
-            ) {
-                Attention.playTone(Attention.TONE_CANARY); // Piercing escalation every minute after limit
-            }
-        } else {
-            mEfWarningSeconds = 0; // Reset instantly if they fix their pace/hydration
-        }
-
-        // 2. EVALUATE VARIABILITY INDEX (VI)
-        if (trendVI == -1 && $.gBeepOnVIWarning) {
-            mViWarningSeconds++;
-            if (mViWarningSeconds == 1) {
-                Attention.playTone(Attention.TONE_LOUD_BEEP);
-            } else if (
-                $.gVIWarningThresholdSec > 0 &&
-                mViWarningSeconds >= $.gVIWarningThresholdSec &&
-                mViWarningSeconds % 60 == 0
-            ) {
-                Attention.playTone(Attention.TONE_CANARY);
-            }
-        } else {
-            mViWarningSeconds = 0;
-        }
-
-        // 3. EVALUATE TORQUE (TQ)
-        if (trendTQ == -1 && $.gBeepOnTQWarning) {
-            mTqWarningSeconds++;
-            if (mTqWarningSeconds == 1) {
-                Attention.playTone(Attention.TONE_LOUD_BEEP);
-            } else if (
-                $.gTQWarningThresholdSec > 0 &&
-                mTqWarningSeconds >= $.gTQWarningThresholdSec &&
-                mTqWarningSeconds % 60 == 0
-            ) {
-                Attention.playTone(Attention.TONE_CANARY);
-            }
-        } else {
-            mTqWarningSeconds = 0;
-        }
+        mEfWarningSeconds = evaluateMetricAlert(
+            trendEF == -1,
+            $.gBeepOnEFWarning,
+            mEfWarningSeconds,
+            $.gEFWarningThresholdSec
+        );
+        mViWarningSeconds = evaluateMetricAlert(
+            trendVI == -1,
+            $.gBeepOnVIWarning,
+            mViWarningSeconds,
+            $.gVIWarningThresholdSec
+        );
+        mTqWarningSeconds = evaluateMetricAlert(
+            trendTQ == -1,
+            $.gBeepOnTQWarning,
+            mTqWarningSeconds,
+            $.gTQWarningThresholdSec
+        );
     }
 
     function drawSafeZoneProgressBar(dc as Dc) as Void {
@@ -1949,35 +1981,43 @@ class WattsAndBeatsView extends WatchUi.DataField {
             overallProgress = 1.0;
         }
 
-        // 5. Layout coordinates for the bottom bar
+        // 5. Center inside the bottom warning bar region so it never overlaps other elements
         var screenWidth = dc.getWidth();
         var screenHeight = dc.getHeight();
-        var barHeight = 22; // Compact but highly readable thickness
-        var barY = screenHeight - barHeight - 4; // Positioned just above the absolute bottom bezel
-        var barWidth = (screenWidth * 0.8).toNumber(); // Center the bar at 80% screen width
-        var barX = (screenWidth - barWidth) / 2;
+        var barYAndHeight = getBottomWarningBarYAndHeight(screenHeight);
+        var regionY = barYAndHeight[0];
+        var regionH = barYAndHeight[1];
+        var barHeight = regionH < 24 ? regionH - 2 : 22;
+        if (barHeight <= 0) {
+            return;
+        }
+        var barY = regionY + ((regionH - barHeight) / 2).toNumber();
+        var barWidth = (screenWidth * 0.8).toNumber();
+        var barX = ((screenWidth - barWidth) / 2).toNumber();
 
-        // 6. DRAW THE BOUNDING BOX (Background)
+        // 6. DRAW THE BOUNDING BOX (Clear warning bar region behind it)
         var color = getThemeColor(mDarkBackground);
-        dc.setColor(color[:strong], Graphics.COLOR_TRANSPARENT);
+        dc.setColor(color[:background], color[:background]);
+        dc.fillRectangle(0, regionY, screenWidth, regionH);
+
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.fillRectangle(barX, barY, barWidth, barHeight);
 
-        // 7. DRAW THE PROGRESS FILL (Shrinks or fills based on choice. Let's make it a filling bar)
+        // 7. DRAW THE PROGRESS FILL
         var fillWidth = (barWidth * overallProgress).toNumber();
-        if (fillWidth > 0) {
+        if (fillWidth > 2) {
             dc.setColor(mColorWarning, Graphics.COLOR_TRANSPARENT);
             dc.fillRectangle(barX + 1, barY + 1, fillWidth - 2, barHeight - 2);
         }
 
-        // 8. OVERLAY THE TEXT
-        // Calculate countdown value to display (e.g., remaining percentage or just simple text)
-        dc.setColor(color[:background], Graphics.COLOR_TRANSPARENT);
+        // 8. OVERLAY THE TEXT (black is readable on both LT_GRAY and YELLOW)
+        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
         dc.drawText(
             screenWidth / 2,
-            barY + 1,
+            barY + (barHeight / 2).toNumber(),
             Graphics.FONT_XTINY,
             "Active in " + ((1.0 - overallProgress) * 100).toNumber() + "%",
-            Graphics.TEXT_JUSTIFY_CENTER
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
         );
     }
 }

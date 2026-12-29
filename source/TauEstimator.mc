@@ -29,7 +29,7 @@ class TauEstimator {
         var isCoasting = (currentSpeed < 1.5); // < 5.4 km/h or zero cadence/power if available
         
         if (!mInRecovery) {
-            // Trigger condition: Speed drops while HR was elevated (> 120 bpm)
+            // Trigger condition: Speed drops while HR is elevated (> resting HR + 30 bpm)
             if (isCoasting && currentHr > (mHrEndEstimate + 30.0)) {
                 startRecoveryPeriod(currentHr, elapsedTimeSec);
             }

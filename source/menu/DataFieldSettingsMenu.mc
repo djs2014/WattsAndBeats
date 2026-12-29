@@ -30,7 +30,7 @@ class DataFieldSettingsMenuDelegate extends WatchUi.Menu2InputDelegate {
     }
 
     if (id instanceof String && id.equals("lock_data")) {
-      var lockMenu = new WatchUi.Menu2({ :title => "Lock data setings" });
+      var lockMenu = new WatchUi.Menu2({ :title => "Lock data settings" });
 
       var mi;
       mi = new WatchUi.MenuItem(
@@ -193,7 +193,7 @@ class DataFieldSettingsMenuDelegate extends WatchUi.Menu2InputDelegate {
         )
       );
 
-      boolean = $.getStorageValue("beep_onEFwarning", false) as Boolean;
+      boolean = $.getStorageValue("beep_onEFwarning", true) as Boolean;
       alertMenu.addItem(
         new WatchUi.ToggleMenuItem(
           "EF warning (beep)",
@@ -212,7 +212,7 @@ class DataFieldSettingsMenuDelegate extends WatchUi.Menu2InputDelegate {
       mi.setSubLabel($.getStorageNumberAsString(mi.getId() as String));
       alertMenu.addItem(mi);
 
-      boolean = $.getStorageValue("beep_onVIwarning", false) as Boolean;
+      boolean = $.getStorageValue("beep_onVIwarning", true) as Boolean;
       alertMenu.addItem(
         new WatchUi.ToggleMenuItem(
           "VI warning (beep)",
@@ -232,7 +232,7 @@ class DataFieldSettingsMenuDelegate extends WatchUi.Menu2InputDelegate {
       mi.setSubLabel($.getStorageNumberAsString(mi.getId() as String));
       alertMenu.addItem(mi);
 
-      boolean = $.getStorageValue("beep_onTQwarning", false) as Boolean;
+      boolean = $.getStorageValue("beep_onTQwarning", true) as Boolean;
       alertMenu.addItem(
         new WatchUi.ToggleMenuItem(
           "TQ warning (beep)",

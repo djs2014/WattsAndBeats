@@ -1,7 +1,6 @@
 import Toybox.Application;
 import Toybox.Lang;
 import Toybox.WatchUi;
-import Toybox.UserProfile;
 
 class TrendEngine {
     var buffer180 as Number = 180; // 3 minutes
@@ -11,9 +10,9 @@ class TrendEngine {
 
     var hasFirstBaseline = false;
 
-    var powerHistory as Array<Number> = new [buffer180];
-    var hrHistory as Array<Number> = new [buffer180];
-    var torqueHistory as Array<Float> = new [buffer180];
+    var powerHistory as Array<Number> = new [buffer180] as Array<Number>;
+    var hrHistory as Array<Number> = new [buffer180] as Array<Number>;
+    var torqueHistory as Array<Float> = new [buffer180] as Array<Float>;
     var writeIndex as Number = 0;
 
     var isBufferFull as Boolean = false;
@@ -55,17 +54,14 @@ class TrendEngine {
     var previousTorque as Float = 0.0f;
     var previousEF as Float = 0.0f;
 
-    function initialize() {
-        // OH. dummy call otherwise removed by the compiler.
-        lockNow();
-    }
+    function initialize() {}
     
-    var blockCompletedargetRef as Lang.WeakReference?;
+    var blockCompletedTargetRef as Lang.WeakReference?;
     var blockCompletedMethodName as Symbol?;
     function setOnBlockCompleted(
        target as Object, method as Symbol
     ) as Void {
-        blockCompletedargetRef = target.weak();
+        blockCompletedTargetRef = target.weak();
         blockCompletedMethodName = method;
     }
 
@@ -93,7 +89,7 @@ class TrendEngine {
     }
     function setLockWindowSec(lockWindowSec as Number) as Void {
         if (lockWindowSec < buffer180) {
-            lockWindowSec = 2 * buffer180;
+            lockWindowSec = buffer180;
         }
         lockStep1800 = lockWindowSec;
     }
@@ -158,9 +154,6 @@ class TrendEngine {
         // Skip EF calculation if power is 0
         // Keep VI calculation if power is 0 or HR is 0 Because average power must include 0 values
 
-        // Update global NP tracking
-        globalNP = calculateNormalizedPower(calculatePower30(power));
-
         // 1. Calculate Instantaneous Torque (Nm)
         var currentTQ = 0.0;
         // 2 * Math.PI / 60 simplifies to a constant of roughly 0.10472
@@ -174,9 +167,13 @@ class TrendEngine {
         }
 
         // 2. Feed the 180-second Rolling Buffers (not ignoring the zeros)
-        powerHistory[writeIndex] = power;
-        hrHistory[writeIndex] = heartRate;
-        torqueHistory[writeIndex] = currentTQ;
+        var currentIdx = writeIndex;
+        powerHistory[currentIdx] = power;
+        hrHistory[currentIdx] = heartRate;
+        torqueHistory[currentIdx] = currentTQ;
+
+        // Update global NP tracking using powerHistory (O(1), zero allocations)
+        globalNP = calculateNormalizedPower(calculatePower30(power, currentIdx));
 
         writeIndex = (writeIndex + 1) % buffer180;
         if (writeIndex == 0) {
@@ -265,6 +262,7 @@ class TrendEngine {
         }
 
         // Check lock now
+        var lockedThisTick = false;
         if (lockNowOnLap && hasFirstBaseline) {
             System.println("Manually locking trend snapshot on lap key press");
             lockNowOnLap = false; // Reset the flag after locking
@@ -272,32 +270,30 @@ class TrendEngine {
             lockedVI = actualVI;
             lockedTQ = actualTQ;
             elapsedSeconds = 0; // Reset the block timer to give them a full lock window after manual lock
-
-            handleOnBlockCompleted();    
+            lockedThisTick = true;
+            handleOnBlockCompleted();
         }
 
         // 4. THE 3-MINUTE (buffer full) AND 30-MINUTE LOCK TRIGGER
         if (!hasFirstBaseline && isBufferFull) {
             hasFirstBaseline = true;
+            if (setInitialEF) {
+                setInitialEF = false;
+                initialEFlockedAt = activitySeconds;
+                initialEF = actualEF;
+                elapsedSeconds = 0;
+            }
             lockedEF = actualEF;
             lockedVI = actualVI;
             lockedTQ = actualTQ;
-            handleOnBlockCompleted();           
-        } else if (elapsedSeconds > 0 && elapsedSeconds % lockStep1800 == 0) {
-            System.println("LOCKING TREND SNAPSHOT");
-            lockedEF = actualEF;
-            lockedVI = actualVI;
-            lockedTQ = actualTQ;
-            handleOnBlockCompleted();           
-        }
-
-        // Set The Baseline Anchor: Once the rider completes their initial baseline window
-        // (usually after the first 10 to 15 minutes of steady riding),
-        if (            
-            hasFirstBaseline &&
-            setInitialEF 
-        ) {            
-            setInitialEF = false;            
+            if (!lockedThisTick) {
+                lockedThisTick = true;
+                handleOnBlockCompleted();
+            }
+        } else if (hasFirstBaseline && setInitialEF) {
+            // Set The Baseline Anchor: Once the rider completes their initial baseline window
+            // (usually after the first 10 to 15 minutes of steady riding),
+            setInitialEF = false;
             initialEFlockedAt = activitySeconds;
             initialEF = actualEF;
 
@@ -307,7 +303,16 @@ class TrendEngine {
             lockedTQ = actualTQ;
 
             elapsedSeconds = 0; // Reset the block timer to give them a full lock window after manual lock
-            handleOnBlockCompleted();           
+            if (!lockedThisTick) {
+                lockedThisTick = true;
+                handleOnBlockCompleted();
+            }
+        } else if (!lockedThisTick && elapsedSeconds > 0 && elapsedSeconds % lockStep1800 == 0) {
+            System.println("LOCKING TREND SNAPSHOT");
+            lockedEF = actualEF;
+            lockedVI = actualVI;
+            lockedTQ = actualTQ;
+            handleOnBlockCompleted();
         }
 
         // 5. EVALUATE TRENDS (Compare Actual vs Locked)
@@ -381,8 +386,8 @@ class TrendEngine {
         if (blockCompletedMethodName == null) {
         return;
         }
-    if (blockCompletedargetRef != null && blockCompletedargetRef.stillAlive()) {
-      var target = blockCompletedargetRef.get();
+    if (blockCompletedTargetRef != null && blockCompletedTargetRef.stillAlive()) {
+      var target = blockCompletedTargetRef.get();
 
       if (target != null && blockCompletedMethodName != null) {
         var callback = target.method(blockCompletedMethodName);        
@@ -397,7 +402,8 @@ class TrendEngine {
             return 1.0;
         }
 
-        var maxElements = isBufferFull ? 180 : writeIndex;
+        var maxElements = isBufferFull ? buffer180 : writeIndex;
+        var startIdx = isBufferFull ? writeIndex : 0;
 
         // Safety check: We need at least 30 seconds of data to compute a valid NP baseline
         if (maxElements < 30) {
@@ -407,7 +413,7 @@ class TrendEngine {
         var sumFourthPower = 0.0;
         var stepCount = 0;
 
-        // Step 1 & 2: Loop through the 180s buffer using 30-second discrete blocks
+        // Step 1 & 2: Loop through the 180s buffer in chronological order using 30-second blocks
         // This replicates the 30-second physiological smoothing window
         for (var i = 0; i <= maxElements - 30; i += 5) {
             // Step by 5 seconds to get a clean rolling sample
@@ -415,7 +421,7 @@ class TrendEngine {
 
             // Sum a 30-second block of power
             for (var j = 0; j < 30; j++) {
-                chunkSum += powerHistory[i + j];
+                chunkSum += powerHistory[(startIdx + i + j) % buffer180];
             }
 
             // Calculate the average for this 30-second block
@@ -489,48 +495,69 @@ class TrendEngine {
     }
 
     function reset() as Void {
-        powerHistory = new [buffer180];
-        hrHistory = new [buffer180];
-        torqueHistory = new [buffer180];
+        powerHistory = new [buffer180] as Array<Number>;
+        hrHistory = new [buffer180] as Array<Number>;
+        torqueHistory = new [buffer180] as Array<Float>;
         writeIndex = 0;
         isBufferFull = false;
         hasFirstBaseline = false;
+        activitySeconds = 0;
         elapsedSeconds = 0;
+        lockNowOnLap = false;
+        setInitialEF = false;
         initialEF = 0.0f;
-        initialEFlockedAt = 0;        
+        initialEFlockedAt = 0;
         lockedEF = 0.0f;
         lockedVI = 0.0f;
         lockedTQ = 0.0f;
         trendEF = 0;
         trendVI = 0;
         trendTQ = 0;
+        maxInstantTorque = 0.0f;
+        peakRollingEF = 0.0f;
+        maxRollingVI = 0.0f;
+        maxTorque = 0.0f;
+        previousPower = 0.0f;
+        previousHR = 0.0f;
+        previousTorque = 0.0f;
+        previousEF = 0.0f;
+        _sumPowerForEF = 0.0f;
+        _validEffortCount = 0;
         // Reset global NP tracking
         globalNP = 0;
+        mPower30Sum = 0;
+        mPower30Count = 0;
+        mSumPowerToFourth = 0.0d;
+        mTotalNPSamples = 0l;
     }
 
-    // Normalized power
-    hidden var mPowerDataPer30Sec as Array<Number> = [] as Array<Number>;
+    // Normalized power (reuses powerHistory ring buffer; zero per-second allocations)
+    hidden var mPower30Sum as Number = 0;
+    hidden var mPower30Count as Number = 0;
     hidden var globalNP as Number = 0;
 
     // Low-memory running registers for global NP
     hidden var mSumPowerToFourth as Double = 0.0d;
     hidden var mTotalNPSamples as Long = 0l;
 
-    hidden function calculatePower30(power as Number) as Number {
-        if (mPowerDataPer30Sec.size() >= 30) {
-            mPowerDataPer30Sec = mPowerDataPer30Sec.slice(1, 30);
+    hidden function calculatePower30(power as Number, currentIdx as Number) as Float {
+        mPower30Sum += power;
+        if (mPower30Count >= 30) {
+            var evictIdx = (currentIdx - 30 + buffer180) % buffer180;
+            mPower30Sum -= powerHistory[evictIdx];
+        } else {
+            mPower30Count++;
         }
-        mPowerDataPer30Sec.add(power);
 
-        if (mPowerDataPer30Sec.size() == 0) {
-            return 0;
+        if (mPower30Count == 0) {
+            return 0.0f;
         }
-        return Math.mean(mPowerDataPer30Sec as Array<Numeric>).toNumber();
+        return mPower30Sum / mPower30Count.toFloat();
     }
 
-    hidden function calculateNormalizedPower(PowerPer30 as Number) as Number {
-        // Only start accumulating data once our initial 30-second buffer fills up
-        if (mPowerDataPer30Sec.size() < 30) {
+    hidden function calculateNormalizedPower(PowerPer30 as Float) as Number {
+        // Only start accumulating data once our initial 30-second window fills up
+        if (mPower30Count < 30) {
             return 0;
         }
 
