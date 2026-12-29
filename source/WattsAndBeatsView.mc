@@ -14,10 +14,12 @@ class WattsAndBeatsView extends WatchUi.DataField {
     hidden var mDarkBackground as Boolean = false;
 
     hidden var mTrendEngine as TrendEngine;
+    hidden var mAnaerobicWork as AnaerobicWork;
     hidden var mTestGenerator as TrendEngineGenerator =
         new TrendEngineGenerator();
 
     hidden var mAlertBacklightActive as Boolean = false;
+    hidden var mBurnAlertActive as Boolean = false;
 
     hidden var mCycloData as CycloData = new CycloData();
     hidden var mActivityStarted as Boolean = false;
@@ -46,6 +48,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
         DataField.initialize();
         mTrendEngine = getTrendEngine();
         mTrendEngine.setOnBlockCompleted(self, :onBlockCompleted);
+        mAnaerobicWork = getAnaerobicWork();
 
         // 30 series no orange
         if (Graphics has :COLOR_ORANGE) {
@@ -82,6 +85,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
     hidden function resetViewState() as Void {
         mTrendEnginStarted = false;
         mCycloData = new CycloData();
+        mAnaerobicWork.resetWPrime();
         mBlockCompletedCounter = 0;
         mFirstBlockEF = -1.0f;
         mLatestBlockEF = 0.0f;
@@ -90,6 +94,7 @@ class WattsAndBeatsView extends WatchUi.DataField {
         mTqWarningSeconds = 0;
         mPreviousValidGlobalNP = 0;
         mAlertBacklightActive = false;
+        mBurnAlertActive = false;
         mWarningMessage = "";
         mWarningColor = mColorNeutral;
         mWarningTextColor = Graphics.COLOR_BLACK;
@@ -246,6 +251,15 @@ class WattsAndBeatsView extends WatchUi.DataField {
             }
         }
         var data = mTrendEngine.compute(cadence, power, heartRate);
+        if (mTrendEngine.isDemo()) {
+            mAnaerobicWork.updateWPrimeValues(
+                power.toFloat(),
+                heartRate.toFloat(),
+                mDemoCounter * 1000
+            );
+        } else {
+            mAnaerobicWork.updateWPrime(info);
+        }
         if (data == null) {
             return;
         }
@@ -313,6 +327,57 @@ class WattsAndBeatsView extends WatchUi.DataField {
         }
         if (!mPaused && mWarningMessage.length() == 0) {
             drawSafeZoneProgressBar(dc);
+        }
+        drawBurnIndicatorBar(dc, dc.getWidth(), dc.getHeight());
+    }
+
+    hidden function drawBurnIndicatorBar(
+        dc as Dc,
+        width as Number,
+        height as Number
+    ) as Void {
+        var color = getThemeColor(mDarkBackground);
+        var barH = mEf == EfSmall || mEf == EfWide ? 6 : 8;
+        var effort = mAnaerobicWork.getEffortWarning();
+        var pct = effort[:pct] as Float;
+        var level = effort[:level] as Number;
+        var burnAlert = mAnaerobicWork.isBurnAlertActive();
+
+        // Trough
+        dc.setColor(color[:faded], Graphics.COLOR_TRANSPARENT);
+        dc.fillRectangle(0, 0, width, barH);
+
+        if (burnAlert) {
+            // Flash full-width red bar when level == 2 persists >= 3 seconds
+            var flashColor =
+                System.getClockTime().sec % 2 == 0
+                    ? mColorCritical
+                    : (color[:background] as ColorType);
+            dc.setColor(flashColor, Graphics.COLOR_TRANSPARENT);
+            dc.fillRectangle(0, 0, width, barH);
+            return;
+        }
+
+        var fillColor = color[:good] as ColorType;
+        if (level == 2 || pct < 15.0f) {
+            fillColor = mColorCritical;
+        } else if (level == 1 || pct < 35.0f) {
+            fillColor = mColorHigh;
+        }
+
+        var fillW = ((width * pct) / 100.0f).toNumber();
+        if (fillW < 0) {
+            fillW = 0;
+        } else if (fillW > width) {
+            fillW = width;
+        }
+        if (fillW > 0) {
+            dc.setColor(fillColor, Graphics.COLOR_TRANSPARENT);
+            dc.fillRectangle(0, 0, fillW, barH);
+        } else if (level == 2) {
+            // Show thin red sliver even when depleted to 0% while over-burning
+            dc.setColor(mColorCritical, Graphics.COLOR_TRANSPARENT);
+            dc.fillRectangle(0, 0, 4, barH);
         }
     }
 
@@ -497,13 +562,50 @@ class WattsAndBeatsView extends WatchUi.DataField {
 
         dc.setColor(tqStatus[:color], Graphics.COLOR_TRANSPARENT);
         dc.drawText(colDesc, y, fXTiny, tqStatus[:text], jLeft);
+
+        // Footer: W' balance % and Time to Exhaustion
+        var wBalPct = mAnaerobicWork.getWPrimeBalancePercent();
+        var tteStr = formatTTE(mAnaerobicWork.getTimeToExhaustion());
+        var wFooter = isSmallScreen
+            ? "W':" + wBalPct.format("%.0f") + "% TTE:" + tteStr
+            : "W' BAL: " +
+              wBalPct.format("%.0f") +
+              "% (" +
+              (mAnaerobicWork.getWPrimeRemaining() / 1000.0f).format("%.1f") +
+              "kJ) | TTE: " +
+              tteStr;
+        dc.setColor(color[:header], Graphics.COLOR_TRANSPARENT);
+        dc.drawText(
+            width / 2,
+            (height * 0.9).toNumber(),
+            fXTiny,
+            wFooter,
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
+        );
+    }
+
+    hidden function formatTTE(tteSec as Float) as String {
+        if (tteSec < 0.0f) {
+            return "--";
+        }
+        var totalSec = tteSec.toNumber();
+        if (totalSec >= 3600) {
+            return $.secondsToHourMinutesSeconds(totalSec);
+        }
+        var mins = (totalSec / 60).toNumber();
+        var secs = totalSec % 60;
+        return mins.format("%d") + ":" + secs.format("%02d");
     }
 
     function getBackgroundColorOrWarningColor() as ColorType {
         var darkMode = getBackgroundColor() == Graphics.COLOR_BLACK;
 
-        // Use inverted background if any serious alerts, otherwise normal background
-        if (mCycloData.TrendEF == -1 || mCycloData.TrendTQ == -1) {
+        // Use inverted background if any serious alerts (or debounced W' burn alert)
+        if (
+            mCycloData.TrendEF == -1 ||
+            mCycloData.TrendTQ == -1 ||
+            mAnaerobicWork.isBurnAlertActive()
+        ) {
             return darkMode ? Graphics.COLOR_WHITE : Graphics.COLOR_BLACK;
         } else {
             return darkMode ? Graphics.COLOR_BLACK : Graphics.COLOR_WHITE;
@@ -552,13 +654,25 @@ class WattsAndBeatsView extends WatchUi.DataField {
             dc.setColor(mWarningTextColor, Graphics.COLOR_TRANSPARENT);
         } else if (mActivityStarted) {
             dc.setColor(color[:header], Graphics.COLOR_TRANSPARENT);
-            // Get progress until next block as a time
-            infoMessage =
-                (locked ? "NEXT" : "FIRST") +
-                " LOCK IN: " +
-                $.secondsToHourMinutesSeconds(
-                    mTrendEngine.getSecondsToNextLock()
-                );
+            var wBalPct = mAnaerobicWork.getWPrimeBalancePercent().format("%.0f");
+            var tteStr = formatTTE(mAnaerobicWork.getTimeToExhaustion());
+            var lockStr = $.secondsToHourMinutesSeconds(
+                mTrendEngine.getSecondsToNextLock()
+            );
+            if (mEf == EfSmall) {
+                infoMessage =
+                    "W':" + wBalPct + "% TTE:" + tteStr + "\nLOCK " + lockStr;
+            } else {
+                infoMessage =
+                    "W':" +
+                    wBalPct +
+                    "% TTE:" +
+                    tteStr +
+                    " | " +
+                    (locked ? "NEXT" : "LOCK") +
+                    " " +
+                    lockStr;
+            }
         } else {
             // Activity not started, show a generic message
             dc.setColor(color[:header], Graphics.COLOR_TRANSPARENT);
@@ -1430,6 +1544,19 @@ class WattsAndBeatsView extends WatchUi.DataField {
                 " bpm",
             justify
         );
+        yPos += fontHeight;
+        dc.drawText(
+            xPos,
+            yPos,
+            font,
+            "W': " +
+                mAnaerobicWork.getWPrimeBalancePercent().format("%.0f") +
+                "% (" +
+                mAnaerobicWork.getWPrimeRemaining().format("%.0f") +
+                "J) | TTE: " +
+                formatTTE(mAnaerobicWork.getTimeToExhaustion()),
+            justify
+        );
     }
 
     function getThemeColor(darkBackground) as Dictionary<Symbol, ColorType> {
@@ -1912,7 +2039,23 @@ class WattsAndBeatsView extends WatchUi.DataField {
         var trendEF = mCycloData.TrendEF;
         var trendVI = mCycloData.TrendVI;
         var trendTQ = mCycloData.TrendTQ;
-        var hasAlert = trendEF == -1 || trendVI == -1 || trendTQ == -1;
+        var burnAlert = mAnaerobicWork.isBurnAlertActive();
+        var hasAlert =
+            trendEF == -1 || trendVI == -1 || trendTQ == -1 || burnAlert;
+
+        if (burnAlert && !mBurnAlertActive) {
+            if (Attention has :vibrate) {
+                Attention.vibrate([new Attention.VibeProfile(100, 300)]);
+            }
+            if (
+                $.gBeepOnBurnAlert &&
+                Attention has :playTone &&
+                System.getDeviceSettings().tonesOn
+            ) {
+                Attention.playTone(Attention.TONE_CANARY);
+            }
+        }
+        mBurnAlertActive = burnAlert;
 
         if (hasAlert && !mAlertBacklightActive) {
             mAlertBacklightActive = true;

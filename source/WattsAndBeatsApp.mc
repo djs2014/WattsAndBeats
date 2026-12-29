@@ -1,5 +1,8 @@
 import Toybox.Application;
 import Toybox.Lang;
+import Toybox.Time;
+import Toybox.Time.Gregorian;
+import Toybox.UserProfile;
 import Toybox.WatchUi;
 
 class WattsAndBeatsApp extends Application.AppBase {
@@ -62,6 +65,7 @@ class WattsAndBeatsApp extends Application.AppBase {
             $.StorageSetValue("beep_onEFwarning", true);
             $.StorageSetValue("beep_onVIwarning", true);
             $.StorageSetValue("beep_onTQwarning", true);
+            $.StorageSetValue("beep_onburnalert", true);
             $.StorageSetValue("EF_warning_threshold_sec", 300); // 5 minutes
             $.StorageSetValue("VI_warning_threshold_sec", 300); // 5 minutes
             $.StorageSetValue("TQ_warning_threshold_sec", 600); // 10 minutes
@@ -73,6 +77,10 @@ class WattsAndBeatsApp extends Application.AppBase {
             $.StorageSetValue("text_whiteonyellow", true);
 
             $.StorageSetValue("showPauseScreen", true);
+            $.StorageSetValue("user_ftp", 250);
+            $.StorageSetValue("max_w_prime_j", 15000);
+            $.StorageSetValue("user_max_hr", 0);
+            $.StorageSetValue("w_prime_tau_sec", 300);
         }
 
         // TODO
@@ -95,6 +103,8 @@ class WattsAndBeatsApp extends Application.AppBase {
             $.getStorageValue("beep_onVIwarning", true) as Boolean;
         $.gBeepOnTQWarning =
             $.getStorageValue("beep_onTQwarning", true) as Boolean;
+        $.gBeepOnBurnAlert =
+            $.getStorageValue("beep_onburnalert", true) as Boolean;
         $.gEFWarningThresholdSec =
             $.getStorageValue("EF_warning_threshold_sec", 300) as Number;
         $.gVIWarningThresholdSec =
@@ -135,6 +145,36 @@ class WattsAndBeatsApp extends Application.AppBase {
             $.StorageSetValue("smoothing_window_sec", actualSmoothingWindowSec);
         }      
 
+        var anaerobicWork = getAnaerobicWork();
+        var userFtp = $.getStorageValue("user_ftp", null);
+        if (userFtp == null) {
+            userFtp = 250;
+            $.StorageSetValue("user_ftp", userFtp);
+        }
+        anaerobicWork.setUserFtp(userFtp as Number);
+        var maxWPrime = $.getStorageValue("max_w_prime_j", null);
+        if (maxWPrime == null) {
+            maxWPrime = 15000;
+            $.StorageSetValue("max_w_prime_j", maxWPrime);
+        }
+        anaerobicWork.setMaxWPrime((maxWPrime as Number).toFloat());
+        var configuredMaxHr = $.getStorageValue("user_max_hr", null);
+        if (configuredMaxHr == null) {
+            configuredMaxHr = 0;
+            $.StorageSetValue("user_max_hr", configuredMaxHr);
+        }
+        var effectiveMaxHr = configuredMaxHr as Number;
+        if (effectiveMaxHr <= 0) {
+            effectiveMaxHr = getMaxHrFromProfile(190);
+        }
+        anaerobicWork.setUserMaxHeartRate(effectiveMaxHr);
+        var tauSec = $.getStorageValue("w_prime_tau_sec", null);
+        if (tauSec == null) {
+            tauSec = 300;
+            $.StorageSetValue("w_prime_tau_sec", tauSec);
+        }
+        anaerobicWork.setTauSec((tauSec as Number).toFloat());
+
         var demo = $.getStorageValue("demoMode", false) as Boolean;
         if (demo && !trendEngine.isDemo()) {
             trendEngine.setDemo(true);
@@ -143,6 +183,18 @@ class WattsAndBeatsApp extends Application.AppBase {
             $.StorageSetValue("demoMode", false);
         }
     }
+}
+
+function getMaxHrFromProfile(fallback as Number) as Number {
+    var profile = UserProfile.getProfile();
+    if (profile != null && profile.birthYear != null) {
+        var year = Gregorian.info(Time.now(), Time.FORMAT_SHORT).year;
+        var age = year - (profile.birthYear as Number);
+        if (age >= 10 && age <= 120) {
+            return 220 - age;
+        }
+    }
+    return fallback;
 }
 
 function getApp() as WattsAndBeatsApp {
@@ -156,6 +208,14 @@ function getTrendEngine() as TrendEngine {
 }
 var gTrendEngine as TrendEngine?;
 
+function getAnaerobicWork() as AnaerobicWork {
+    if (gAnaerobicWork == null) {
+        $.gAnaerobicWork = new AnaerobicWork();
+    }
+    return $.gAnaerobicWork as AnaerobicWork;
+}
+var gAnaerobicWork as AnaerobicWork?;
+
 var gDebug as Boolean = false;
 var gShowPauseScreen as Boolean = true;
 var gLockOnLapKey as Boolean = false;
@@ -167,6 +227,7 @@ var gBeepOnLock as Boolean = false;
 var gBeepOnEFWarning as Boolean = false;
 var gBeepOnVIWarning as Boolean = false;
 var gBeepOnTQWarning as Boolean = false;
+var gBeepOnBurnAlert as Boolean = true;
 var gEFWarningThresholdSec as Number = 300;
 var gVIWarningThresholdSec as Number = 300;
 var gTQWarningThresholdSec as Number = 600;

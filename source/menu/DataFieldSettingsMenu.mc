@@ -94,6 +94,49 @@ class DataFieldSettingsMenuDelegate extends WatchUi.Menu2InputDelegate {
       return;
     }
 
+    if (id instanceof String && id.equals("stamina")) {
+      var staminaMenu = new WatchUi.Menu2({ :title => "W' / Stamina" });
+      var mi;
+
+      mi = new WatchUi.MenuItem("CP / FTP|50~ (W)", null, "user_ftp", null);
+      mi.setSubLabel($.getStorageNumberAsString(mi.getId() as String));
+      staminaMenu.addItem(mi);
+
+      mi = new WatchUi.MenuItem(
+        "Max W'|1000~ (J)",
+        null,
+        "max_w_prime_j",
+        null
+      );
+      mi.setSubLabel($.getStorageNumberAsString(mi.getId() as String));
+      staminaMenu.addItem(mi);
+
+      mi = new WatchUi.MenuItem(
+        "Max HR (0=auto)|0~240 (bpm)",
+        null,
+        "user_max_hr",
+        null
+      );
+      mi.setSubLabel($.getStorageNumberAsString(mi.getId() as String));
+      staminaMenu.addItem(mi);
+
+      mi = new WatchUi.MenuItem(
+        "Recovery Tau|60~900 (sec)",
+        null,
+        "w_prime_tau_sec",
+        null
+      );
+      mi.setSubLabel($.getStorageNumberAsString(mi.getId() as String));
+      staminaMenu.addItem(mi);
+
+      WatchUi.pushView(
+        staminaMenu,
+        new $.GeneralMenuDelegate(self, staminaMenu),
+        WatchUi.SLIDE_UP
+      );
+      return;
+    }
+
     if (id instanceof String && id.equals("colors")) {
       var colorsMenu = new WatchUi.Menu2({ :title => "Colors" });
       var boolean;
@@ -251,6 +294,17 @@ class DataFieldSettingsMenuDelegate extends WatchUi.Menu2InputDelegate {
       );
       mi.setSubLabel($.getStorageNumberAsString(mi.getId() as String));
       alertMenu.addItem(mi);
+
+      boolean = $.getStorageValue("beep_onburnalert", true) as Boolean;
+      alertMenu.addItem(
+        new WatchUi.ToggleMenuItem(
+          "Burn alert (beep)",
+          null,
+          "beep_onburnalert",
+          boolean,
+          null
+        )
+      );
 
       WatchUi.pushView(
         alertMenu,
