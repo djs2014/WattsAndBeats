@@ -331,24 +331,28 @@ class WattsAndBeatsView extends WatchUi.DataField {
         drawBurnIndicatorBar(dc, dc.getWidth(), dc.getHeight());
     }
 
+    hidden function getBurnBarHeight() as Number {
+        return mEf == EfSmall || mEf == EfWide ? 6 : 8;
+    }
+
     hidden function drawBurnIndicatorBar(
         dc as Dc,
         width as Number,
         height as Number
     ) as Void {
         var color = getThemeColor(mDarkBackground);
-        var barH = mEf == EfSmall || mEf == EfWide ? 6 : 8;
-        var effort = mAnaerobicWork.getEffortWarning();
-        var pct = effort[:pct] as Float;
-        var level = effort[:level] as Number;
-        var burnAlert = mAnaerobicWork.isBurnAlertActive();
+        var barH = getBurnBarHeight();
+        var pct = mAnaerobicWork.getWPrimeBalancePercent();
+        var level = mAnaerobicWork.getEffortLevel();
+        var burnAlert =
+            mAnaerobicWork.isBurnAlertActive() && mActivityStarted && !mPaused;
 
         // Trough
         dc.setColor(color[:faded], Graphics.COLOR_TRANSPARENT);
         dc.fillRectangle(0, 0, width, barH);
 
         if (burnAlert) {
-            // Flash full-width red bar when level == 2 persists >= 3 seconds
+            // Flash full-width red bar when level == 2 persists >= 3 seconds while active
             var flashColor =
                 System.getClockTime().sec % 2 == 0
                     ? mColorCritical
@@ -699,9 +703,9 @@ class WattsAndBeatsView extends WatchUi.DataField {
         var decimalX = (width * 0.52).toNumber(); // The anchor line for the decimal dot
         var trendX = (width * 0.8).toNumber(); // Right side for trend vector shapes
 
-        // Set row heights based on available height above the bottom warning bar
+        // Set row heights between top burn indicator bar and bottom warning bar
         var barY = getBottomWarningBarYAndHeight(height)[0];
-        var startY = (height * 0.08).toNumber();
+        var startY = getBurnBarHeight() + (height * 0.08).toNumber();
         var rowHeight = ((barY - startY) / 3.5).toNumber(); // Header + 3 metrics, keeping Row 3 pill above barY
         var shapeSize = (rowHeight * 0.5).toNumber();
         var headerOffset = (rowHeight * 0.4).toNumber(); // Header text is a bit higher than metric rows
@@ -944,14 +948,18 @@ class WattsAndBeatsView extends WatchUi.DataField {
         var col3X = (width * 0.82).toNumber();
 
         // Define our standard Y baselines for perfect horizontal alignment
+        var burnBarH = getBurnBarHeight();
+        var warningPillY = burnBarH + 2;
         var headerY = (height * 0.12).toNumber();
+        if (headerY < warningPillY + 2) {
+            headerY = warningPillY + 2;
+        }
         var actualsY = (height * 0.38).toNumber();
         var baselinesY = (height * 0.7).toNumber();
 
         // Highlight box when any of the metrics is in warning state
         var barHeight = getBottomWarningBarYAndHeight(height)[1];
 
-        var warningPillY = (height * 0.05).toNumber();
         var warningPillWidth = (width * 0.3).toNumber();
         var warningPillHeight =
             height - barHeight - (warningPillY * 1.7).toNumber();

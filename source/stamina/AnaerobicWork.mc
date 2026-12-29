@@ -24,6 +24,8 @@ class AnaerobicWork {
     private var mLastTimerTimeMs as Number = -1;
     private var mInRideFatigueFactor as Float = 1.0f;
     private var mRedBurnSeconds as Number = 0;
+    private var mBurnLevel as Number = 0;
+    private var mTteSec as Float = -1.0f;
 
     function initialize() {
         // Calculate Exponential Recovery Base for Skiba Model
@@ -108,8 +110,11 @@ class AnaerobicWork {
         currentHR as Float?,
         timerTimeMs as Number?
     ) as Void {
-        // Ignore power sensor dropouts so W' does not falsely recharge at coasting rate
+        // On power dropout, stop updating W' (avoid fake recovery) and clear latched burn alert
         if (currentPower == null) {
+            mRedBurnSeconds = 0;
+            mBurnLevel = 0;
+            mTteSec = -1.0f;
             return;
         }
 
@@ -183,13 +188,7 @@ class AnaerobicWork {
 
         // Bound limits [0.0, MAX_W_PRIME]
         updateRatios();
-
-        var effort = getEffortWarning();
-        if ((effort[:level] as Number) == 2) {
-            mRedBurnSeconds++;
-        } else {
-            mRedBurnSeconds = 0;
-        }
+        updateEffortState();
     }
 
     private function getAerobicDecayFactor() as Float {
@@ -272,30 +271,24 @@ class AnaerobicWork {
     // Time to Exhaustion in seconds using 3s rolling power (> FTP).
     // Returns 0.0 if depleted above FTP, or -1.0 when sustainable (3s power <= FTP).
     function getTimeToExhaustion() as Float {
-        var deltaP = getPower3s() - _userFTP;
-        if (deltaP <= 0.0f) {
-            return -1.0f;
-        }
-        if (wPrimeRemaining <= 0.0f) {
-            return 0.0f;
-        }
-        return wPrimeRemaining / deltaP;
+        return mTteSec;
     }
 
-    // Combined risk/drain score using 3s rolling power, W'%, TTE, and burn rate.
-    // level: 0 = ok/recovering, 1 = caution (amber), 2 = too much effort (red)
-    function getEffortWarning() as Dictionary<Symbol, Numeric> {
+    // Current combined burn risk level (0 = ok/recovering, 1 = caution, 2 = red)
+    function getEffortLevel() as Number {
+        return mBurnLevel;
+    }
+
+    // Updates mTteSec, mBurnLevel, and debounced mRedBurnSeconds once per tick (zero allocations)
+    private function updateEffortState() as Void {
         var pct = getWPrimeBalancePercent();
         var powerAvg = getPower3s();
 
         if (powerAvg <= _userFTP) {
-            return {
-                :pct => pct,
-                :level => 0,
-                :tteSec => -1,
-                :burnPctPerSec => 0.0f,
-                :drainPct => 0.0f,
-            };
+            mTteSec = -1.0f;
+            mBurnLevel = 0;
+            mRedBurnSeconds = 0;
+            return;
         }
 
         var excess = powerAvg - _userFTP;
@@ -303,33 +296,24 @@ class AnaerobicWork {
             MAX_W_PRIME > 0.0f ? (excess / MAX_W_PRIME) * 100.0f : 0.0f;
 
         if (wPrimeRemaining <= 0.0f) {
-            return {
-                :pct => 0.0f,
-                :level => 2,
-                :tteSec => 0,
-                :burnPctPerSec => burnPctPerSec,
-                :drainPct => 100.0f,
-            };
+            mTteSec = 0.0f;
+            mBurnLevel = 2;
+        } else {
+            mTteSec = wPrimeRemaining / excess;
+            if (pct < 15.0f || mTteSec < 12.0f || burnPctPerSec > 2.0f) {
+                mBurnLevel = 2;
+            } else if (pct < 35.0f || mTteSec < 30.0f || burnPctPerSec > 1.0f) {
+                mBurnLevel = 1;
+            } else {
+                mBurnLevel = 0;
+            }
         }
 
-        var tteSec = wPrimeRemaining / excess;
-        var denom = wPrimeRemaining > 1.0f ? wPrimeRemaining : 1.0f;
-        var drainPct = (excess / denom) * 100.0f;
-
-        var level = 0;
-        if (pct < 15.0f || tteSec < 12.0f || burnPctPerSec > 2.0f) {
-            level = 2;
-        } else if (pct < 35.0f || tteSec < 30.0f || burnPctPerSec > 1.0f) {
-            level = 1;
+        if (mBurnLevel == 2) {
+            mRedBurnSeconds++;
+        } else {
+            mRedBurnSeconds = 0;
         }
-
-        return {
-            :pct => pct,
-            :level => level,
-            :tteSec => tteSec.toNumber(),
-            :burnPctPerSec => burnPctPerSec,
-            :drainPct => drainPct,
-        };
     }
 
     // Debounced red burn alert: requires level == 2 for 3 consecutive seconds
@@ -355,6 +339,8 @@ class AnaerobicWork {
         mPower3sIdx = 0;
         mPower3sCount = 0;
         mRedBurnSeconds = 0;
+        mBurnLevel = 0;
+        mTteSec = -1.0f;
         mSecondsAboveFTP = 0.0f;
         mHasAppliedFatiguePenalty = false;
         MAX_W_PRIME = MAX_W_PRIME_CALIBRATED;

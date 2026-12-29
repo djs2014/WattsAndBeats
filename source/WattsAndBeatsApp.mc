@@ -146,34 +146,18 @@ class WattsAndBeatsApp extends Application.AppBase {
         }      
 
         var anaerobicWork = getAnaerobicWork();
-        var userFtp = $.getStorageValue("user_ftp", null);
-        if (userFtp == null) {
-            userFtp = 250;
-            $.StorageSetValue("user_ftp", userFtp);
-        }
-        anaerobicWork.setUserFtp(userFtp as Number);
-        var maxWPrime = $.getStorageValue("max_w_prime_j", null);
-        if (maxWPrime == null) {
-            maxWPrime = 15000;
-            $.StorageSetValue("max_w_prime_j", maxWPrime);
-        }
-        anaerobicWork.setMaxWPrime((maxWPrime as Number).toFloat());
-        var configuredMaxHr = $.getStorageValue("user_max_hr", null);
-        if (configuredMaxHr == null) {
-            configuredMaxHr = 0;
-            $.StorageSetValue("user_max_hr", configuredMaxHr);
-        }
-        var effectiveMaxHr = configuredMaxHr as Number;
+        anaerobicWork.setUserFtp(getOrInitNumber("user_ftp", 250));
+        anaerobicWork.setMaxWPrime(
+            getOrInitNumber("max_w_prime_j", 15000).toFloat()
+        );
+        var effectiveMaxHr = getOrInitNumber("user_max_hr", 0);
         if (effectiveMaxHr <= 0) {
             effectiveMaxHr = getMaxHrFromProfile(190);
         }
         anaerobicWork.setUserMaxHeartRate(effectiveMaxHr);
-        var tauSec = $.getStorageValue("w_prime_tau_sec", null);
-        if (tauSec == null) {
-            tauSec = 300;
-            $.StorageSetValue("w_prime_tau_sec", tauSec);
-        }
-        anaerobicWork.setTauSec((tauSec as Number).toFloat());
+        anaerobicWork.setTauSec(
+            getOrInitNumber("w_prime_tau_sec", 300).toFloat()
+        );
 
         var demo = $.getStorageValue("demoMode", false) as Boolean;
         if (demo && !trendEngine.isDemo()) {
@@ -183,6 +167,15 @@ class WattsAndBeatsApp extends Application.AppBase {
             $.StorageSetValue("demoMode", false);
         }
     }
+}
+
+function getOrInitNumber(key as String, dflt as Number) as Number {
+    var val = $.getStorageValue(key, null);
+    if (val == null) {
+        $.StorageSetValue(key, dflt);
+        return dflt;
+    }
+    return val as Number;
 }
 
 function getMaxHrFromProfile(fallback as Number) as Number {
